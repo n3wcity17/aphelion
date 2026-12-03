@@ -1,0 +1,20 @@
+{
+  "name": "aphelion",
+  "displayName": "Aphelion Remote Dev",
+  "version": "0.1.0",
+  "description": "Sync local source code to a remote Linux host via rsync and execute remote builds, tests, or commands over SSH using ~/.ssh/config key-based auth.",
+  "author": {
+    "name": "n3wcity17",
+    "url": "https://github.com/n3wcity17"
+  },
+  "homepage": "https://github.com/n3wcity17/aphelion",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/n3wcity17/aphelion.git"
+  },
+  "suggestedPrompts": [
+    "Check remote host connectivity and sync status for this project",
+    "Sync local changes to the remote host and run a clean build",
+    "Run remote tests and inspect the latest build or test logs"
+  ]
+}

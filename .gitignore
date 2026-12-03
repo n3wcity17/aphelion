@@ -1,0 +1,15 @@
+# Local per-machine / per-user Aphelion config and logs
+.aphelion.env
+.aphelion-logs/
+
+# OS & editor artifacts
+.DS_Store
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Local build outputs
+build/
+cmake-build-*/
