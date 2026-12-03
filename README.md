@@ -52,7 +52,7 @@ aphelion/
 │       └── references/
 │           ├── ssh-setup.md                 # ~/.ssh/config & key auth guide
 │           ├── remote-sudo.md               # Optional remote NOPASSWD sudo guide
-│           └── workflows.md                 # CMake/Ninja, gdb --batch, tmux
+│           └── workflows.md                 # CMake/Make, gdb --batch, tmux
 └── tests/
     └── test_aphelion.sh                     # Offline mock test suite
 ```
@@ -125,9 +125,9 @@ Environment variables set in your shell override values in `.aphelion.env` (or `
 | --- | --- | --- |
 | `APHELION_HOST` | *(required)* | Host alias in `~/.ssh/config` (e.g., `u26`) |
 | `APHELION_REMOTE_DIR` | *(required)* | Target project directory on remote host (e.g., `~/workspace/aphelion`) |
-| `APHELION_BUILD_DIR` | `build` | Informational build directory name |
-| `APHELION_BUILD_CMD` | `cmake -B build -G Ninja && cmake --build build -j` | Command executed by `aphelion.sh build` |
-| `APHELION_TEST_CMD` | `ctest --test-dir build --output-on-failure` | Command executed by `aphelion.sh test` |
+| `APHELION_BUILD_DIR` | `cmake-build-debug` | Informational build directory name |
+| `APHELION_BUILD_CMD` | `cmake -B cmake-build-debug -DCMAKE_BUILD_TYPE=Debug && cmake --build cmake-build-debug -j` | Command executed by `aphelion.sh build` |
+| `APHELION_TEST_CMD` | `ctest --test-dir cmake-build-debug --output-on-failure` | Command executed by `aphelion.sh test` |
 | `APHELION_RSYNC_DELETE` | `false` | Set `"true"` only if you want `push` to delete remote files missing locally |
 | `APHELION_EXCLUDES_FILE` | `.aphelionignore` | Exclude patterns file passed via `--exclude-from` |
 | `APHELION_LOG_DIR` | `.aphelion-logs` | Relative remote directory for `build-latest.log` / `test-latest.log` |

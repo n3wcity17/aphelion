@@ -9,86 +9,34 @@ description: >-
 
 # Aphelion Remote Dev
 
-Use this skill to run an autonomous edit → sync → remote build/test → inspect
-logs → fix loop without a heavy remote IDE backend.
+Run [aphelion.sh](./scripts/aphelion.sh) (`$SKILL_DIR/scripts/aphelion.sh <cmd>`) from the project root where `.aphelion.env` and `.aphelionignore` live.
 
-All authentication, host resolution, keys, and OS permissions are delegated to
-`~/.ssh/config` + key-based SSH (for example, `ssh u26` works without prompts).
-Never store credentials or bypass `BatchMode=yes`.
+## Rules
 
-## Entry Script
+- **Auth:** Rely on `~/.ssh/config` host aliases and `BatchMode=yes`. Never store or prompt for passwords.
+- **Sync boundaries:** Require `APHELION_HOST`, `APHELION_REMOTE_DIR`, and `.aphelionignore` (never `/`, `~`, `~/`, `.`, `..`). `--delete` is off by default; always run `push --dry-run` or `status` and confirm first.
+- **Action tiers:**
+  - Read-only (run freely): `check`, `status`, `logs`, `push --dry-run`, `pull --dry-run`.
+  - Dev loop: `push`, `build`, `test`.
+  - Confirm first: `push --delete`, `pull` overwriting local changes, service restarts, or shared/prod hosts.
+- **Build modes (`cmake` + `make`):**
+  - Always develop and test in **Debug** (`cmake-build-debug`, `-DCMAKE_BUILD_TYPE=Debug`, the default).
+  - Build **Release** (`cmake-build-release`, `-DCMAKE_BUILD_TYPE=Release`) only after tests pass and a final binary is requested, keeping `cmake-build-release` separate from `cmake-build-debug`.
+- **Fallback:** Recommend CLion Remote / GUI debugger for hard concurrency bugs or memory corruption needing interactive breakpoints, thread views, or memory inspection.
 
-Use [aphelion.sh](./scripts/aphelion.sh) from the project root (where
-`.aphelion.env` and `.aphelionignore` live):
+## Workflow
 
-```bash
-# If installed as a project skill or plugin, invoke the script from its path:
-./skills/aphelion/scripts/aphelion.sh <command>
-```
+1. **Preflight:** If `.aphelion.env` is missing, run `aphelion.sh init` and verify `APHELION_HOST` / `APHELION_REMOTE_DIR`. Run `aphelion.sh check` and `aphelion.sh status`.
+2. **Build (Debug):** Edit locally, then run `aphelion.sh build` (syncs via `rsync`, runs `APHELION_BUILD_CMD`, logs to `.aphelion-logs/build-latest.log`).
+3. **Test & fix:** Run `aphelion.sh test` (add `--sync` if code changed without a preceding `build`). Inspect errors or `aphelion.sh logs build 200` / `aphelion.sh logs test 200`, fix locally, repeat.
+4. **Release (when requested):**
+   ```bash
+   APHELION_BUILD_CMD="cmake -B cmake-build-release -DCMAKE_BUILD_TYPE=Release && cmake --build cmake-build-release -j" \
+     "$SKILL_DIR/scripts/aphelion.sh" build
+   ```
 
-When installed globally, resolve `aphelion.sh` relative to this `SKILL.md`'s
-`scripts/` directory.
+## References (Read Only When Needed)
 
-## Four Mandatory Rules
-
-1. **Strict sync boundaries**
-   - Always configure `APHELION_HOST`, `APHELION_REMOTE_DIR`, and
-     `.aphelionignore` before syncing.
-   - Never target `/`, `~`, `~/`, `.`, or `..`. `aphelion.sh` rejects unsafe
-     paths.
-   - `--delete` is **off** by default (`APHELION_RSYNC_DELETE="false"`). Only
-     pass `--delete` after running `push --dry-run` or `status` and confirming
-     what will be removed.
-
-2. **Fixed remote build and test entrypoints**
-   - Use `aphelion.sh build` and `aphelion.sh test` rather than ad-hoc remote
-     compile commands so toolchain flags, build directory, remote log capture
-     (`.aphelion-logs/build-latest.log`, `.aphelion-logs/test-latest.log`), and
-     exact exit codes remain consistent.
-
-3. **Separate read-only inspection from mutating/destructive actions**
-   - **Read-only (run freely):** `check`, `status`, `logs`, `push --dry-run`,
-     `pull --dry-run`.
-   - **Standard dev loop:** `push`, `build`, `test`.
-   - **Ask / confirm before running:** `push --delete`, `pull` overwriting
-     modified local files, service restarts, or commands against shared or
-     production hosts.
-
-4. **Know when to fall back to CLion Remote / GUI debugging**
-   - Use Aphelion for feature work, compiler error loops, unit tests, and
-     non-interactive `gdb --batch` backtraces.
-   - If you hit hard-to-reproduce concurrency bugs, memory corruption, or need
-     interactive breakpoints, variable trees, and register/thread views,
-     recommend switching to CLion Remote / a GUI debugger.
-
-## Standard Workflow
-
-1. **Verify config & SSH connectivity (read-only)**
-   - If `.aphelion.env` is missing, inspect `.aphelion.env.example` or run
-     `aphelion.sh init`, then verify `APHELION_HOST` and `APHELION_REMOTE_DIR`.
-   - Run `aphelion.sh check` to confirm `BatchMode=yes` SSH works (see
-     [ssh-setup.md](./references/ssh-setup.md) if it fails).
-   - Run `aphelion.sh status` to inspect the dry-run sync diff and remote logs.
-
-2. **Edit locally → Sync → Build remotely**
-   - Make code edits in the local workspace.
-   - Run `aphelion.sh build` (syncs local changes via `rsync`, builds remotely,
-     captures output to `.aphelion-logs/build-latest.log`, returns exact exit
-     code).
-
-3. **Run tests & iterate on errors**
-   - Run `aphelion.sh test` (runs `APHELION_TEST_CMD`; pass `--sync` if local
-     files changed without a preceding `build`).
-   - If build or test fails, read compiler/test output directly or run
-     `aphelion.sh logs build 200` / `aphelion.sh logs test 200`, fix local
-     source files, and repeat.
-
-4. **Advanced remote diagnostics & permissions**
-   - See [workflows.md](./references/workflows.md) for CMake/Ninja patterns,
-     filtered `ctest` runs, non-interactive `gdb --batch` crash inspection, and
-     `tmux` / background logs for long builds.
-   - If a remote command requires `sudo` and fails with
-     `sudo: interactive authentication is required` or
-     `sudo: a password is required`, do not attempt to bypass it—present the
-     steps in [remote-sudo.md](./references/remote-sudo.md) so the user can
-     optionally configure `NOPASSWD` on the remote host.
+- SSH connection failures → [ssh-setup.md](./references/ssh-setup.md)
+- Remote `sudo` password errors → [remote-sudo.md](./references/remote-sudo.md)
+- Targeted targets, `gdb --batch`, long-running tasks → [workflows.md](./references/workflows.md)

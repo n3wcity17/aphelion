@@ -1,63 +1,40 @@
 # Remote Workflows & Diagnostics
 
-## 1. C++ / CMake / Ninja Defaults
-
-Recommended `.aphelion.env` settings for C/C++ projects:
+## Targeted Debug Builds & Tests
 
 ```bash
-APHELION_BUILD_DIR="build"
-APHELION_BUILD_CMD="cmake -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON && cmake --build build -j"
-APHELION_TEST_CMD="ctest --test-dir build --output-on-failure"
+"$SKILL_DIR/scripts/aphelion.sh" build -- --target my_unit_test
+"$SKILL_DIR/scripts/aphelion.sh" test -- -R MySuite
+"$SKILL_DIR/scripts/aphelion.sh" pull cmake-build-debug/compile_commands.json
 ```
 
-Run a targeted test or build target by passing extra arguments after `--`:
+## Release Build
 
 ```bash
-./skills/aphelion/scripts/aphelion.sh build -- --target my_unit_test
-./skills/aphelion/scripts/aphelion.sh test -- -R MySuite
+APHELION_BUILD_CMD="cmake -B cmake-build-release -DCMAKE_BUILD_TYPE=Release && cmake --build cmake-build-release -j" \
+  "$SKILL_DIR/scripts/aphelion.sh" build
 ```
 
-If you want `compile_commands.json` or generated artifacts locally, pull only that
-specific file instead of the entire build directory:
+## Non-Interactive Crash Triage (`gdb --batch`)
 
 ```bash
-./skills/aphelion/scripts/aphelion.sh pull build/compile_commands.json
+"$SKILL_DIR/scripts/aphelion.sh" exec -- \
+  gdb --batch -ex "run" -ex "bt full" -ex "info threads" ./cmake-build-debug/my_test
 ```
 
-## 2. Non-Interactive Crash Triage (`gdb --batch`)
+## Long-Running Builds
 
-When a remote binary segfaults or aborts during tests, capture a backtrace
-without entering interactive `gdb`:
+Detached with log capture:
 
 ```bash
-./skills/aphelion/scripts/aphelion.sh exec -- \
-  gdb --batch -ex "run" -ex "bt full" -ex "info threads" ./build/my_test
+"$SKILL_DIR/scripts/aphelion.sh" exec -- \
+  bash -lc 'mkdir -p .aphelion-logs && nohup bash -lc "cmake --build cmake-build-debug -j" > .aphelion-logs/long-build.log 2>&1 < /dev/null &'
+"$SKILL_DIR/scripts/aphelion.sh" logs long-build.log 100
 ```
 
-## 3. Long-Running Builds or Tasks
-
-If a build or benchmark takes longer than a single command timeout, start it
-detached on the remote host with output redirected to `.aphelion-logs/`, then
-inspect progress with `logs`:
+Or via `tmux`:
 
 ```bash
-./skills/aphelion/scripts/aphelion.sh exec -- \
-  bash -lc 'mkdir -p .aphelion-logs && nohup bash -lc "cmake --build build -j" > .aphelion-logs/long-build.log 2>&1 < /dev/null &'
-
-./skills/aphelion/scripts/aphelion.sh logs long-build.log 100
+"$SKILL_DIR/scripts/aphelion.sh" exec -- \
+  tmux new-session -d -s aphelion-build "cmake --build cmake-build-debug -j 2>&1 | tee .aphelion-logs/build-latest.log"
 ```
-
-Or use `tmux` on the remote host when you want an attachable session:
-
-```bash
-./skills/aphelion/scripts/aphelion.sh exec -- \
-  tmux new-session -d -s aphelion-build "cmake --build build -j 2>&1 | tee .aphelion-logs/build-latest.log"
-```
-
-## 4. When to Switch to CLion Remote
-
-Switch back to CLion Remote (thin client + remote backend) when:
-- You need interactive step-by-step debugging across threads, watchpoints, or
-  heap/register inspection.
-- You are doing large-scale semantic refactoring across dozens of C++ headers
-  where full Clangd/AST cross-references save significant time.
