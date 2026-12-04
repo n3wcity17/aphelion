@@ -1,5 +1,6 @@
 # Local per-machine / per-user Aphelion config and logs
 .aphelion.env
+.aphelion.*.env
 .aphelion-logs/
 
 # OS & editor artifacts

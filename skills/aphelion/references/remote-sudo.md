@@ -1,7 +1,9 @@
 # Remote `sudo` Permissions (`NOPASSWD`)
 
-`aphelion.sh` uses `BatchMode=yes` SSH, so `sudo` fails without a TTY:
+`aphelion.sh` uses `BatchMode=yes` SSH, so non-TTY `exec` fails if `sudo` requires a password:
 `sudo: interactive authentication is required` or `sudo: a password is required`.
+
+For occasional interactive `sudo`, run `aphelion.sh exec --tty -- sudo ...` (allocates a remote PTY when you have an interactive terminal). For fully autonomous agent runs, configure `NOPASSWD` on the remote host as shown below.
 
 ## Configure on Remote Host
 

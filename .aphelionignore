@@ -6,12 +6,10 @@ cmake-build-*/
 .vscode/
 .DS_Store
 .aphelion.env
+.aphelion.*.env
 .aphelion-logs/
 *.o
 *.obj
-*.a
-*.so
-*.dylib
 *.pyc
 __pycache__/
 node_modules/
