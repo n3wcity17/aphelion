@@ -18,7 +18,7 @@ usage() {
   cat <<EOF
 Usage: $SCRIPT_NAME <command> [options]
 
-Global Options (accepted before or after <command>, before '--'):
+Global Options (accepted before or after <command>, before '--'; pass -H/-p/-c flags rather than ENV=... prefixes):
   -H, --host <alias>             Override APHELION_HOST (SSH host alias)
   -p, --profile <name>           Load .aphelion.<name>.env (layered on .aphelion.env)
   -c, --config <file>            Load an explicit env file instead of .aphelion.env
@@ -161,6 +161,12 @@ validate_remote_config() {
     die "APHELION_HOST is empty. Set it in .aphelion.env, use -H <host>, or run '$SCRIPT_NAME init'."
   fi
 
+  case "$APHELION_HOST" in
+    -*|*[[:space:]]*|*://*)
+      die "Refusing unsafe APHELION_HOST='$APHELION_HOST'."
+      ;;
+  esac
+
   if [ -z "$APHELION_REMOTE_DIR" ]; then
     die "APHELION_REMOTE_DIR is empty. Set an explicit subdirectory in .aphelion.env."
   fi
@@ -169,8 +175,11 @@ validate_remote_config() {
   normalized="$(normalize_dir "$APHELION_REMOTE_DIR")"
 
   case "$normalized" in
-    "/"|"~"|"~/"|"."|"..")
+    "/"|"~"|"~/"|"."|".."|*/..|*/../*|../*)
       die "Refusing dangerous APHELION_REMOTE_DIR='$APHELION_REMOTE_DIR'. Use an explicit project subdirectory (e.g., ~/workspace/my-project)."
+      ;;
+    /home|/Users|/root|/etc|/var|/usr|/bin|/sbin|/opt|/tmp)
+      die "Refusing system root APHELION_REMOTE_DIR='$APHELION_REMOTE_DIR'. Use a project subdirectory."
       ;;
   esac
 
@@ -182,7 +191,24 @@ validate_remote_config() {
       ;;
   esac
 
+  case "$APHELION_RSYNC_DELETE" in
+    true|false) ;;
+    *) die "APHELION_RSYNC_DELETE must be 'true' or 'false' (got '$APHELION_RSYNC_DELETE')." ;;
+  esac
+
+  case "$APHELION_SSH_OPTS" in
+    *BatchMode=no*|*PasswordAuthentication=yes*)
+      die "Refusing APHELION_SSH_OPTS='$APHELION_SSH_OPTS' (BatchMode=yes must remain enabled)."
+      ;;
+  esac
+
   APHELION_REMOTE_DIR="$normalized"
+}
+
+validate_excludes_file() {
+  if [ -n "$APHELION_EXCLUDES_FILE" ] && [ ! -f "$APHELION_EXCLUDES_FILE" ]; then
+    die "Excludes file '$APHELION_EXCLUDES_FILE' not found. Run '$SCRIPT_NAME init' or set APHELION_EXCLUDES_FILE=\"\"."
+  fi
 }
 
 # Single-quote a literal string for remote POSIX sh/bash.
@@ -394,8 +420,15 @@ sanitize_tag() {
 cmd_init() {
   local created=0
   if [ ! -f ".aphelion.env" ]; then
+    local script_dir example_file=""
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    if [ -f "${script_dir}/../../../.aphelion.env.example" ]; then
+      example_file="${script_dir}/../../../.aphelion.env.example"
+    fi
     if [ -f ".aphelion.env.example" ]; then
       cp ".aphelion.env.example" ".aphelion.env"
+    elif [ -n "$example_file" ]; then
+      cp "$example_file" ".aphelion.env"
     else
       cat > ".aphelion.env" <<'EOF'
 # Aphelion per-project remote configuration (gitignored).
@@ -505,6 +538,7 @@ cmd_check() {
   q_remote="$(quote_remote_path "$APHELION_REMOTE_DIR")"
 
   log_info "Checking SSH connectivity to host '$APHELION_HOST' (BatchMode=yes)..."
+  local rc=0
   run_ssh "set -e
 printf 'REMOTE_HOST_OK\n'
 printf 'OS: '
@@ -520,7 +554,11 @@ if [ -d ${q_remote} ]; then
   printf 'REMOTE_DIR: exists (%s)\n' ${q_remote}
 else
   printf 'REMOTE_DIR: missing (will be created on push)\n'
-fi"
+fi" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'SSH_HINT: Verify '\''Host %s'\'' in ~/.ssh/config (IdentityFile, IdentitiesOnly yes, ControlMaster auto, ControlPath ~/.ssh/cm-%%r@%%h:%%p, ControlPersist 10m), check '\''ssh-add -l'\'' for publickey errors, or run '\''ssh %s'\'' once to accept host key.\n' "$APHELION_HOST" "$APHELION_HOST" >&2
+    return "$rc"
+  fi
 }
 
 cmd_status() {
@@ -582,6 +620,7 @@ cmd_status() {
 
   load_config
   validate_remote_config
+  validate_excludes_file
   resolve_build_cmd "" ""
   resolve_test_cmd "" ""
 
@@ -625,6 +664,8 @@ run_push() {
   local force_delete="$2"
   local use_tar="$3"
   local subpath="${4:-}"
+
+  validate_excludes_file
 
   if [ -n "$subpath" ]; then
     case "$subpath" in
@@ -866,6 +907,7 @@ cmd_pull() {
 
   load_config
   validate_remote_config
+  validate_excludes_file
 
   if [ -n "$subpath" ]; then
     case "$subpath" in
@@ -1354,19 +1396,22 @@ cmd_exec() {
     fi
   done
 
-  if [ -n "$log_name" ]; then
-    run_remote_logged "exec" "$log_name" "" "$joined"
-    return $?
-  fi
-
-  local q_remote
+  local q_remote rc=0
   q_remote="$(quote_remote_path "$APHELION_REMOTE_DIR")"
-
-  local rc=0
-  if [ "$use_tty" = "true" ]; then
+  if [ -n "$log_name" ]; then
+    run_remote_logged "exec" "$log_name" "" "$joined" || rc=$?
+  elif [ "$use_tty" = "true" ]; then
     run_ssh_tty "cd ${q_remote} && ${joined}" || rc=$?
   else
     run_ssh "cd ${q_remote} && ${joined}" || rc=$?
+  fi
+  if [ "$rc" -ne 0 ] && [ "$use_tty" = "false" ]; then
+    for part in "${cmd_parts[@]}"; do
+      if [ "$part" = "sudo" ]; then
+        printf 'SUDO_HINT: BatchMode=yes disables password prompts; rerun with '\''exec --tty -- sudo ...'\'' interactively or configure NOPASSWD via '\''sudo visudo -f /etc/sudoers.d/<user>'\'' (chmod 0440, no '\''.'\'' or '\''~'\'' in filename).\n' >&2
+        break
+      fi
+    done
   fi
   return "$rc"
 }

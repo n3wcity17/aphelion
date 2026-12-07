@@ -307,6 +307,7 @@ cat > "${PROJ_MULTI}/custom.env" <<'EOF'
 APHELION_HOST="custom-box"
 APHELION_REMOTE_DIR="/opt/cs-demo"
 EOF
+cp "${REPO_ROOT}/.aphelionignore" "${PROJ_MULTI}/.aphelionignore"
 
 cd "$PROJ_MULTI"
 
@@ -423,6 +424,82 @@ assert_contains "$calls" "[./main.cpp] [u25:~/workspace/cs-demo/main.cpp]" "push
 rc=0
 "$APHELION_BIN" push ../outside >/dev/null 2>&1 || rc=$?
 assert_eq "1" "$rc" "push rejects path traversal"
+
+# 8. Mechanical enforcement checks (typed config, excludes file, runtime SSH/sudo hints)
+PROJ_ENF="${TMP_ROOT}/proj-enf"
+mkdir -p "$PROJ_ENF"
+cd "$PROJ_ENF"
+cat > .aphelion.env <<'EOF'
+APHELION_HOST="u26"
+APHELION_REMOTE_DIR="~/workspace/demo"
+EOF
+rc=0
+"$APHELION_BIN" push --dry-run >/dev/null 2>&1 || rc=$?
+assert_eq "1" "$rc" "push rejects missing .aphelionignore when APHELION_EXCLUDES_FILE is set"
+
+cp "${REPO_ROOT}/.aphelionignore" "${PROJ_ENF}/.aphelionignore"
+for bad_host in "-oProxyCommand=evil" "ssh://u26" "bad host"; do
+  cat > .aphelion.env <<EOF
+APHELION_HOST="${bad_host}"
+APHELION_REMOTE_DIR="~/workspace/demo"
+EOF
+  rc=0
+  "$APHELION_BIN" status >/dev/null 2>&1 || rc=$?
+  assert_eq "1" "$rc" "rejects unsafe APHELION_HOST=${bad_host}"
+done
+
+for bad_dir2 in "~/workspace/.." "/etc" "/Users"; do
+  cat > .aphelion.env <<EOF
+APHELION_HOST="u26"
+APHELION_REMOTE_DIR="${bad_dir2}"
+EOF
+  rc=0
+  "$APHELION_BIN" status >/dev/null 2>&1 || rc=$?
+  assert_eq "1" "$rc" "rejects unsafe APHELION_REMOTE_DIR=${bad_dir2}"
+done
+
+cat > .aphelion.env <<'EOF'
+APHELION_HOST="u26"
+APHELION_REMOTE_DIR="~/workspace/demo"
+APHELION_RSYNC_DELETE="yes"
+EOF
+rc=0
+"$APHELION_BIN" push --dry-run >/dev/null 2>&1 || rc=$?
+assert_eq "1" "$rc" "rejects non-boolean APHELION_RSYNC_DELETE"
+
+cat > .aphelion.env <<'EOF'
+APHELION_HOST="u26"
+APHELION_REMOTE_DIR="~/workspace/demo"
+APHELION_SSH_OPTS="-o BatchMode=no"
+EOF
+rc=0
+"$APHELION_BIN" check >/dev/null 2>&1 || rc=$?
+assert_eq "1" "$rc" "rejects BatchMode=no in APHELION_SSH_OPTS"
+
+cat > .aphelion.env <<'EOF'
+APHELION_HOST="u26"
+APHELION_REMOTE_DIR="~/workspace/demo"
+EOF
+ssh_err=""
+rc=0
+ssh_err="$(MOCK_SSH_EXIT_CODE=255 "$APHELION_BIN" check 2>&1 >/dev/null)" || rc=$?
+assert_eq "255" "$rc" "check propagates SSH failure exit code"
+assert_contains "$ssh_err" "SSH_HINT:" "check emits SSH_HINT on SSH failure"
+
+sudo_err=""
+rc=0
+sudo_err="$(MOCK_SSH_EXIT_CODE=1 "$APHELION_BIN" exec -- sudo apt-get update 2>&1 >/dev/null)" || rc=$?
+assert_eq "1" "$rc" "exec propagates sudo failure exit code"
+assert_contains "$sudo_err" "SUDO_HINT:" "exec emits SUDO_HINT on non-TTY sudo failure"
+
+sudo_log_err=""
+rc=0
+sudo_log_err="$(MOCK_SSH_EXIT_CODE=1 "$APHELION_BIN" exec --log sudo-test -- sudo id 2>&1 >/dev/null)" || rc=$?
+assert_eq "1" "$rc" "exec --log propagates sudo failure exit code"
+assert_contains "$sudo_log_err" "SUDO_HINT:" "exec --log emits SUDO_HINT on non-TTY sudo failure"
+
+"${REPO_ROOT}/tests/lint_repo.sh" >/dev/null
+PASS_COUNT=$((PASS_COUNT + 1))
 
 printf 'Tests passed: %d, failed: %d\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
